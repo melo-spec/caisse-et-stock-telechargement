@@ -1,0 +1,55 @@
+# Quand version.json change : prend l'APK fabriqué par Expo, le contrôle, puis le publie sous une adresse qui ne change pas.
+name: Publier l'APK
+on:
+  push:
+    branches: [main]
+    paths: [version.json]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: publier
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PAQUET: app.caissestock.mobile
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lire la version demandée
+        id: v
+        run: |
+          VERSION=$(jq -r .version version.json); CODE=$(jq -r .versionCode version.json); APK=$(jq -r .apk version.json)
+          if [ -z "$VERSION" ]; then echo "Rien à publier."; echo "aller=non" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CODE" =~ ^[0-9]+$ ]]
+          [[ "$APK" =~ ^https://expo\.dev/artifacts/eas/[A-Za-z0-9_-]+\.apk$ ]]
+          { echo "aller=oui"; echo "version=$VERSION"; echo "code=$CODE"; echo "apk=$APK"; echo "publier=$(jq -r '.publier == true' version.json)"; } >> "$GITHUB_OUTPUT"
+      - name: Télécharger et contrôler l'APK
+        if: steps.v.outputs.aller == 'oui'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          CODE: ${{ steps.v.outputs.code }}
+          APK: ${{ steps.v.outputs.apk }}
+        run: |
+          curl -fL --retry 3 -o caisse-et-stock.apk "$APK"
+          OUTILS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$OUTILS/aapt2" dump badging caisse-et-stock.apk > infos.txt
+          head -1 infos.txt; grep -E "^(minSdkVersion|sdkVersion|native-code)" infos.txt || true
+          grep -q "package: name='$PAQUET' versionCode='$CODE' versionName='$VERSION'" infos.txt
+          if grep -q "application-debuggable" infos.txt; then echo "APK d'essai refusé"; exit 1; fi
+          "$OUTILS/apksigner" verify --print-certs caisse-et-stock.apk | tee signature.txt
+          VU=$(grep -m1 'certificate SHA-256 digest' signature.txt | awk '{print $NF}')
+          # la signature doit toujours être la même, sinon les téléphones refusent la mise à jour
+          if [ -s signature.sha256 ]; then [ "$VU" = "$(cat signature.sha256)" ]; fi
+          echo "Signature : $VU"; ls -l caisse-et-stock.apk; sha256sum caisse-et-stock.apk
+      - name: Publier
+        if: steps.v.outputs.aller == 'oui' && steps.v.outputs.publier == 'true'   # "publier": false = contrôle seulement
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          CODE: ${{ steps.v.outputs.code }}
+        run: |
+          TAG="v$VERSION-$CODE"
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" caisse-et-stock.apk --clobber
+          else gh release create "$TAG" caisse-et-stock.apk --latest --title "Caisse et Stock $VERSION" --notes "Installation : https://caisse-et-stock.netlify.app/telecharger"; fi
