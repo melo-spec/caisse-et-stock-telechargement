@@ -17,7 +17,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PAQUET: app.caissestock.mobile
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Lire la version demandée
         id: v
         run: |
