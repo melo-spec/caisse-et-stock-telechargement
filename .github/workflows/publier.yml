@@ -53,3 +53,10 @@ jobs:
           TAG="v$VERSION-$CODE"
           if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" caisse-et-stock.apk --clobber
           else gh release create "$TAG" caisse-et-stock.apk --latest --title "Caisse et Stock $VERSION" --notes "Installation : https://caisse-et-stock.netlify.app/telecharger"; fi
+      - name: Vérifier le lien donné aux clients, sans compte
+        if: steps.v.outputs.aller == 'oui' && steps.v.outputs.publier == 'true'
+        run: |
+          for i in 1 2 3 4 5; do
+            env -u GH_TOKEN curl -fsSL -o recu.apk "https://github.com/$GH_REPO/releases/latest/download/caisse-et-stock.apk" && cmp recu.apk caisse-et-stock.apk && echo "Lien public : bon fichier" && exit 0
+            sleep 10
+          done; exit 1
